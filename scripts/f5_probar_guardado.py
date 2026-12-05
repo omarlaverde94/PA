@@ -50,6 +50,37 @@ def verificar(avisar=False):
     if not r.json().get("private"):
         _salir("el repositorio de datos NO es privado; no se guardará nada ahí", avisar)
     print("OK: secretos presentes y repositorio de datos privado", flush=True)
+    revisar_vencimiento(getattr(r, "headers", {}) or {})
+
+
+def revisar_vencimiento(cabeceras, ahora=None):
+    """
+    Fecha de vencimiento del token (GitHub la manda en una cabecera; la fecha no es secreta).
+    Se muestra en el registro de cada tanda. Si vence antes del final de la prueba (NBA_FIN)
+    más 3 días, avisa por Telegram una vez al día (en la primera tanda, de 11:00 a 11:29).
+    Devuelve la fecha (AAAA-MM-DD), "sin vencimiento" o None si no se supo.
+    """
+    from datetime import datetime, timedelta, timezone
+    valor = next((v for k, v in cabeceras.items() if k.lower() == "github-authentication-token-expiration"), None)
+    if not valor:
+        print("Token del repositorio privado: GitHub no informa fecha de vencimiento (no vence o es de otro tipo).",
+              flush=True)
+        return "sin vencimiento"
+    fecha = str(valor).strip()[:10]
+    print(f"Token del repositorio privado: vence el {fecha}.", flush=True)
+    fin = os.environ.get("NBA_FIN", "2027-02-15")
+    try:
+        limite = (datetime.strptime(fin, "%Y-%m-%d") + timedelta(days=3)).strftime("%Y-%m-%d")
+    except ValueError:
+        return fecha
+    if fecha < limite:
+        print(f"AVISO: el token vence antes de que termine la prueba ({fin}). Hay que renovarlo.", flush=True)
+        hora = (ahora or datetime.now(timezone(timedelta(hours=-5))))
+        if hora.hour == 11 and hora.minute < 30:
+            T.enviar(f"PRUEBA — no apostar\n\nEl token del repositorio privado (PRIVATE_REPO_TOKEN) vence el {fecha}, "
+                     f"antes del final de la prueba ({fin}). Renuévalo y actualiza el secreto en GitHub para que "
+                     "el agente pueda seguir guardando los datos.")
+    return fecha
 
 
 def probar(carpeta):

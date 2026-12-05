@@ -1,49 +1,37 @@
-# Fase 5: agente de la prueba en papel, corriendo día y noche en GitHub Actions.
+# Prueba NBA: agente simplificado de prueba en papel (solo NBA comparada con Pinnacle).
 #
-# - Cada tanda dura 5 h 45 min (GitHub corta a las 6 h). El horario lanza una
-#   tanda cada 30 min; como solo puede correr una a la vez, la siguiente espera
-#   en la fila y arranca apenas termina la anterior.
-# - Los datos (cuotas, alertas, estado) NO se guardan en este repositorio: se
-#   envían cada 10 min (y enseguida tras cada alerta) a la rama "datos-fase5" del repositorio de datos privado
-#   (secreto DATA_REPO), con el token del secreto PRIVATE_REPO_TOKEN. Si un
-#   envío falla, el agente avisa por Telegram y reintenta cada 5 min.
-# - Prueba nueva (cuotas reales): las cuotas se leen de la API pública de tu casa
-#   (dirección en el secreto CASA_API_URL); sin ella el agente no corre. Justo antes
-#   de enviar cada alerta se vuelve a leer la cuota (si cambió, no se envía), y a los
-#   2, 5 y 15 minutos se lee otra vez para medir si se mantuvo.
-# - Los datos de esta prueba van a data/fase5/prueba-real (la prueba anterior queda
-#   intacta en data/fase5). La prueba dura 14 días desde su primera tanda: el día 7
-#   envía un informe intermedio por Telegram y el día 14 el informe final.
-# - Tenis de mesa está excluido: nunca se envía una alerta de ese deporte.
-# - Del repositorio privado (data/fase5/ajuste_cuotas.json.gz en main) se leen solo
-#   el nombre de la casa y el enlace para abrir el partido.
-# - Cada alerta se liquida sola cuando termina su partido (marcador en vivo de Kambi,
-#   API-Football y ESPN) y el mensaje original de Telegram se edita con el resultado.
-#   API-Football es opcional: si no existe el secreto API_FOOTBALL_KEY, se usa lo demás.
-# - Después de 14 días el agente deja de leer cuotas; solo liquida las alertas que
-#   falten (hasta 48 h) y envía el informe final completo. Luego no hace nada más.
+# - Lanzamiento: un servicio externo (cron-job.org) lanza esta tarea a mano
+#   ("workflow_dispatch") cada 30 minutos, de 11 a. m. a 12 a. m. hora Colombia.
+#   El horario automático de GitHub queda solo como respaldo (una vez por hora).
+# - Nunca corren dos tandas a la vez: la siguiente espera en la fila y arranca apenas
+#   termina la anterior. Cada tanda dura como máximo 40 minutos (un poco más que el
+#   intervalo de 30) para que no queden huecos.
+# - Si no hay partido NBA en las próximas 3 horas, la tanda termina rápido sin vigilar
+#   (solo atiende pedidos de Telegram, liquida resultados y envía resúmenes o informes).
+# - Memoria entre tandas: los datos y el estado (inicio, fin, apagar, pausa, rango) se
+#   guardan en la rama "datos-nba" del repositorio de datos privado (secreto DATA_REPO),
+#   con el token del secreto PRIVATE_REPO_TOKEN. Cada tanda los lee al arrancar.
+# - La prueba termina sola el 15/02/2027 y envía el informe final por Telegram.
 #
 # Seguridad:
-# - Solo arranca por horario o a mano. NUNCA con pull requests ni en copias
-#   (forks) del repositorio, así que no corre código propuesto por otras personas.
+# - Solo arranca por horario o a mano. NUNCA con pull requests ni en copias (forks).
 # - Permisos mínimos: este repositorio solo se lee.
-# - Herramientas fijas: acciones fijadas por SHA completo, Ubuntu y Python con
-#   versión exacta y paquetes de Python con huella verificada.
+# - Herramientas fijas: acciones fijadas por SHA completo, Ubuntu y Python con versión
+#   exacta y paquetes de Python con huella verificada.
 # - Claves solo como secretos: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, DATA_REPO,
-#   PRIVATE_REPO_TOKEN, CASA_API_URL y API_FOOTBALL_KEY. Nunca en este archivo ni en
-#   los registros.
+#   PRIVATE_REPO_TOKEN y CASA_API_URL. Nunca en este archivo ni en los registros.
 #
-# Esta tarea existe igual en las dos copias del código; la única diferencia
-# permitida es el bloque "schedule" (en la copia maestra está apagado).
-name: Fase 5 - agente prueba en papel
+# Esta tarea existe igual en las dos copias del código; la única diferencia permitida
+# es el bloque "schedule" (en la copia maestra está apagado).
+name: Prueba NBA - agente
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "17 0-4,16-23 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: fase5-agente
+  group: agente-nba
   cancel-in-progress: false
 
 permissions: {}
@@ -53,7 +41,7 @@ jobs:
     # Nunca en copias (forks) del repositorio.
     if: github.repository_owner == 'omarlaverde94'
     runs-on: ubuntu-24.04
-    timeout-minutes: 358
+    timeout-minutes: 55
     permissions:
       contents: read
     steps:
@@ -71,10 +59,12 @@ jobs:
       - name: Instalar dependencias (versiones fijas y verificadas)
         run: "pip install --quiet --only-binary=:all: --require-hashes -r codigo/scripts/requirements-fase5.txt"
 
-      - name: Comprobar que los datos van a un repositorio privado
+      - name: Comprobar que los datos van a un repositorio privado (y fecha de vencimiento del token)
         env:
           DATA_REPO: ${{ secrets.DATA_REPO }}
           PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python codigo/scripts/f5_probar_guardado.py verificar
 
       - name: Bajar el repositorio de datos
@@ -85,33 +75,32 @@ jobs:
           ref: main
           path: datos
           fetch-depth: 1
-          sparse-checkout: data/fase5
+          sparse-checkout: |
+            data/fase5
+            data/nba
 
-      - name: Pasar a la rama datos-fase5 (o crearla)
+      - name: Pasar a la rama datos-nba (o crearla)
         working-directory: datos
         run: |
-          git config user.name "agente-fase5"
-          git config user.email "agente-fase5@users.noreply.github.com"
+          git config user.name "agente-nba"
+          git config user.email "agente-nba@users.noreply.github.com"
           # Nombre de la casa y enlace al partido (viven solo en el repositorio privado, rama main).
           cp data/fase5/ajuste_cuotas.json.gz "$RUNNER_TEMP/ajuste_cuotas.json.gz" 2>/dev/null || true
-          if git fetch --quiet --depth 1 origin datos-fase5 >/dev/null 2>&1; then
-            git checkout --quiet -B datos-fase5 FETCH_HEAD
+          if git fetch --quiet --depth 1 origin datos-nba >/dev/null 2>&1; then
+            git checkout --quiet -B datos-nba FETCH_HEAD
           else
-            git checkout --quiet -b datos-fase5
-            # Primera tanda en esta rama: los días empiezan a contar ahora.
-            rm -f data/fase5/inicio_prueba.txt data/fase5/fin_avisado.txt
+            # Primera tanda: se crea la rama; la prueba empieza a contar ahora.
+            git checkout --quiet -b datos-nba
           fi
 
-      - name: Correr el agente (5 h 45 min)
+      - name: Correr el agente (como máximo 40 min)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
           CASA_API_URL: ${{ secrets.CASA_API_URL }}
-          F5_DATA: ${{ github.workspace }}/datos/data/fase5/prueba-real
-          F5_GIT_DIR: ${{ github.workspace }}/datos
-          F5_GIT_CADA: "600"
-          F5_DURACION: "20700"
-          F5_SIN_SALUDO: "1"
-          F5_AJUSTE: ${{ runner.temp }}/ajuste_cuotas.json.gz
-        run: python codigo/scripts/f5_agente.py
+          NBA_DATA: ${{ github.workspace }}/datos/data/nba
+          NBA_GIT_DIR: ${{ github.workspace }}/datos
+          NBA_GIT_CADA: "600"
+          NBA_DURACION: "2400"
+          NBA_AJUSTE: ${{ runner.temp }}/ajuste_cuotas.json.gz
+        run: python codigo/scripts/nba_agente.py
