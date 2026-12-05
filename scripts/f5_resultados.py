@@ -34,7 +34,7 @@ empatan devuelven lo apostado ("nula"); 1 unidad a la cuota real de tu casa (en 
 Guarda data/fase5/resultados.json.gz: {id de alerta: {estado, gana, unidades, cuota,
 marcador, fuentes, detalle}} con estado = ganada, perdida, nula o sin resultado.
 
-    python f5_resultados.py      # liquida lo que se pueda ahora (sin editar Telegram)
+La prueba NBA usa de aquí solo valor_apuesta (ver nba_resultados.py).
 """
 import gzip
 import json
@@ -721,18 +721,3 @@ def guardar_resultados(res):
         json.dump(res, fh)
     tmp.replace(ruta)
 
-
-def liquidar(liq=None):
-    """Liquida ahora todo lo que se pueda (lo usa el resumen diario y la línea de comandos)."""
-    from f5_informe import leer_alertas
-    liq = liq or Liquidador()
-    res = leer_resultados()
-    liq.ciclo(leer_alertas(), res, catalogo, forzar=True)
-    guardar_resultados(res)
-    liq.guardar()
-    return res
-
-
-if __name__ == "__main__":
-    r = liquidar()
-    print(len(r), "alertas con resultado o cerradas sin resultado")
